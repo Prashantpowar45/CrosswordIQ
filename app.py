@@ -79,24 +79,42 @@ async function refreshJob(){
 }
 refreshJob(); setInterval(refreshJob,3000);
 const puzzleSelect=document.getElementById("puzzle-select"), playGrid=document.getElementById("play-grid"), playFeedback=document.getElementById("play-feedback");
+let currentPuzzle=null, cellInputs={}, activeWord=null;
+function coordsFor(w){const out=[];for(let i=0;i<w.length;i++)out.push([w.row-1+(w.direction==="down"?i:0),w.col-1+(w.direction==="across"?i:0)]);return out;}
+function paintGrid(){
+ playGrid.innerHTML="";
+ const board=document.createElement("div");board.style.cssText="display:grid;grid-template-columns:repeat(9,minmax(0,1fr));gap:3px;width:min(100%,420px);margin:8px auto 22px;aspect-ratio:1";
+ cellInputs={};
+ currentPuzzle.grid.forEach((line,r)=>{[...line].forEach((ch,c)=>{const box=document.createElement("div");box.style.cssText="aspect-ratio:1;min-width:0;border-radius:4px;background:"+(ch==="#"?"#050914":"#e7edf8")+";display:grid;place-items:center";
+ if(ch!=="#"){const input=document.createElement("input");input.maxLength=1;input.autocomplete="off";input.setAttribute("aria-label","Row "+(r+1)+" column "+(c+1));input.style.cssText="width:100%;height:100%;border:0;outline:0;text-align:center;background:transparent;color:#101827;font-weight:800;font-size:clamp(12px,3vw,20px);text-transform:uppercase;padding:0";
+ input.addEventListener("input",()=>{input.value=input.value.toUpperCase().replace(/[^A-Z]/g,"").slice(-1);if(input.value&&activeWord){const cs=coordsFor(activeWord);const pos=cs.findIndex(([y,x])=>y===r&&x===c);if(pos>=0&&pos<cs.length-1){const next=cellInputs[cs[pos+1].join("-")];if(next)next.focus();}}});
+ input.addEventListener("keydown",e=>{if(e.key==="Backspace"&&!input.value&&activeWord){const cs=coordsFor(activeWord);const pos=cs.findIndex(([y,x])=>y===r&&x===c);if(pos>0){e.preventDefault();const prev=cellInputs[cs[pos-1].join("-")];if(prev){prev.focus();prev.value="";}}}});
+ box.appendChild(input);cellInputs[r+"-"+c]=input;}
+ board.appendChild(box);});});
+ playGrid.appendChild(board);
+ const clues=document.createElement("div");clues.style.cssText="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px";
+ currentPuzzle.words.forEach(w=>{const card=document.createElement("div");card.className="item";
+ const title=document.createElement("strong");title.textContent=w.id+" · "+w.direction.toUpperCase()+" · "+w.length+" letters";
+ const clue=document.createElement("p");clue.textContent=w.clue;clue.style.color="#a9b7cc";
+ const row=document.createElement("div");row.style.display="flex";row.style.gap="8px";
+ const focus=document.createElement("button");focus.textContent="Select clue";focus.style.marginTop="0";
+ const check=document.createElement("button");check.textContent="Check";check.style.marginTop="0";
+ const result=document.createElement("small");result.style.display="block";result.style.marginTop="7px";
+ focus.onclick=()=>{activeWord=w;const cs=coordsFor(w);cs.forEach(([y,x])=>{const input=cellInputs[y+"-"+x];if(input)input.style.background="#b8f7e8";});setTimeout(()=>{const first=cellInputs[cs[0].join("-")];if(first)first.focus();},0);};
+ check.onclick=async()=>{const guess=coordsFor(w).map(([y,x])=>(cellInputs[y+"-"+x]?.value||"")).join("");if(guess.length!==w.length||!guess){result.textContent="Fill all "+w.length+" cells first.";return;}
+ try{const response=await fetch("/api/check-answer",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({puzzle_id:currentPuzzle.puzzle_id,word_id:w.id,guess})});const answer=await response.json();result.textContent=answer.message;result.style.color=answer.correct?"#5eead4":"#fb7185";}
+ catch(e){result.textContent="Could not check answer.";result.style.color="#fb7185";}};
+ row.append(focus,check);card.append(title,clue,row,result);clues.appendChild(card);
+ });
+ playGrid.appendChild(clues);playFeedback.textContent="Select a clue, type one letter per cell, then press Check.";
+}
 async function loadPuzzleList(){try{const r=await fetch("/api/puzzles");const d=await r.json();puzzleSelect.innerHTML="";
-d.puzzles.forEach(p=>{const o=document.createElement("option");o.value=p.id;o.textContent=p.id;puzzleSelect.appendChild(o);});
-if(d.puzzles.length)loadPlayablePuzzle();else playFeedback.textContent="No generated puzzles yet.";
-}catch(e){playFeedback.textContent="Could not load puzzles.";}}
+ d.puzzles.forEach(p=>{const o=document.createElement("option");o.value=p.id;o.textContent=p.id;puzzleSelect.appendChild(o);});
+ if(d.puzzles.length)loadPlayablePuzzle();else playFeedback.textContent="No generated puzzles yet.";
+ }catch(e){playFeedback.textContent="Could not load puzzles.";}}
 async function loadPlayablePuzzle(){if(!puzzleSelect.value)return;try{
-const r=await fetch("/api/puzzles/"+encodeURIComponent(puzzleSelect.value));if(!r.ok)throw Error();const p=await r.json();playGrid.innerHTML="";
-p.words.forEach(w=>{const card=document.createElement("div");card.className="item";const title=document.createElement("strong");title.textContent=w.id+" · "+w.direction+" · "+w.length+" letters";
-const clue=document.createElement("p");clue.textContent=w.clue;clue.style.color="#a9b7cc";
-const row=document.createElement("div");row.style.display="flex";row.style.gap="8px";
-const input=document.createElement("input");input.maxLength=w.length;input.placeholder="Your answer";input.autocomplete="off";
-input.style.cssText="min-width:0;width:100%;background:#080f1d;border:1px solid #2a3a53;color:var(--text);border-radius:8px;padding:9px;text-transform:uppercase";
-const button=document.createElement("button");button.textContent="Check";button.style.marginTop="0";const result=document.createElement("small");result.style.display="block";result.style.marginTop="7px";
-button.onclick=async()=>{const guess=input.value.trim().toUpperCase();if(!guess){result.textContent="Enter an answer first.";return;}
-const response=await fetch("/api/check-answer",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({puzzle_id:p.puzzle_id,word_id:w.id,guess})});
-const answer=await response.json();result.textContent=answer.message;result.style.color=answer.correct?"#5eead4":"#fb7185";};
-row.append(input,button);card.append(title,clue,row,result);playGrid.appendChild(card);});
-playFeedback.textContent=p.words.length+" clues · Solve each one and check your answer.";
-}catch(e){playFeedback.textContent="Unable to open this puzzle.";}}
+ const r=await fetch("/api/puzzles/"+encodeURIComponent(puzzleSelect.value));if(!r.ok)throw Error();currentPuzzle=await r.json();paintGrid();
+ }catch(e){playFeedback.textContent="Unable to open this puzzle.";}}
 puzzleSelect.addEventListener("change",loadPlayablePuzzle);loadPuzzleList();
 </script>
 </main></body></html>
@@ -136,9 +154,9 @@ def api_puzzle_detail(puzzle_id):
         return {"error": "Puzzle not found"}, 404
     try:
         puzzle = json.loads(path.read_text(encoding="utf-8"))
-        words = [{"id": w["id"], "direction": w["direction"], "length": len(w["answer"]), "clue": w["clue"]}
+        words = [{"id": w["id"], "direction": w["direction"], "row": w["row"], "col": w["col"], "length": len(w["answer"]), "clue": w["clue"]}
                  for w in puzzle["words"]]
-        return {"puzzle_id": path.stem, "words": words}
+        return {"puzzle_id": path.stem, "grid": ["".join("#" if c == "#" else "." for c in row) for row in puzzle["grid"]], "words": words}
     except (OSError, ValueError, KeyError, TypeError):
         return {"error": "Puzzle file is invalid"}, 422
 
