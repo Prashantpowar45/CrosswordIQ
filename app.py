@@ -213,8 +213,17 @@ def _run_job(kind, days):
             JOB.update(running=False, message=f"{kind.title()} failed: {type(exc).__name__}: {exc}", error=True)
 
 def _start_job(kind, days, expected_count):
-    if not os.getenv("NEWSAPI_KEY"):
-        raise ValueError("NEWSAPI_KEY is missing. Add it in Render → Environment.")
+    missing_news_files = [
+        day for day in days
+        if not (DATA_DIR / "news" / f"{day}.json").is_file()
+    ]
+    if missing_news_files and not os.getenv("NEWSAPI_KEY"):
+        missing = ", ".join(missing_news_files)
+        raise ValueError(
+            "NEWSAPI_KEY is missing and local news files were not found for: "
+            f"{missing}. Add the key in Render → Environment or provide "
+            "data/news/YYYY-MM-DD.json files."
+        )
     if len(set(days)) != expected_count:
         raise ValueError(f"Please select {expected_count} different dates.")
     today = date.today()
