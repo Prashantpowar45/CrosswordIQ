@@ -65,6 +65,11 @@ footer{margin-top:38px;color:#718099;font-size:12px;text-align:center}
 <div class="field"><label for="puzzle-select">Choose puzzle</label><select id="puzzle-select" style="width:100%;background:#080f1d;border:1px solid #2a3a53;color:var(--text);border-radius:10px;padding:11px"></select></div>
 <div id="play-grid" class="items"></div><div id="play-feedback" class="muted" style="margin-top:12px">Select a puzzle to begin.</div>
 </section>
+<section class="section card" id="analytics">
+<div class="section-head"><h2>04 / Learning analytics</h2><span class="muted">Training and final evaluation</span></div>
+<div id="report-summary" class="muted">Loading learning report…</div>
+<div id="report-grid" class="items"></div>
+</section>
 <footer>CrosswordIQ · Adaptive News-Based Crossword Generation · Built with Python</footer>
 <script>
 async function refreshJob(){
@@ -74,6 +79,7 @@ async function refreshJob(){
     const box=document.getElementById("job-status");
     box.textContent=job.message;
     box.className="notice"+(job.error?" error":"");
+    if(job.total>0){const pct=Math.min(100,Math.round((job.current/job.total)*100));box.textContent+=" · "+pct+"%";}
     document.querySelectorAll('form button').forEach(button=>{button.disabled=job.running;button.style.opacity=job.running?".55":"1";});
   }catch(e){}
 }
@@ -115,7 +121,21 @@ async function loadPuzzleList(){try{const r=await fetch("/api/puzzles");const d=
 async function loadPlayablePuzzle(){if(!puzzleSelect.value)return;try{
  const r=await fetch("/api/puzzles/"+encodeURIComponent(puzzleSelect.value));if(!r.ok)throw Error();currentPuzzle=await r.json();paintGrid();
  }catch(e){playFeedback.textContent="Unable to open this puzzle.";}}
-puzzleSelect.addEventListener("change",loadPlayablePuzzle);loadPuzzleList();
+puzzleSelect.addEventListener("change",loadPlayablePuzzle);loadPuzzleList();loadReport();
+async function loadReport(){const root=document.getElementById("report-grid"),summary=document.getElementById("report-summary");
+try{const response=await fetch("/api/report");if(!response.ok)throw Error();const report=await response.json();root.innerHTML="";
+summary.textContent=report.training_rounds.length+" training rounds · "+report.final_puzzles.length+" final puzzles";
+if(!report.training_rounds.length){root.textContent="No training report yet. Complete a training run first.";return;}
+report.training_rounds.forEach(round=>{const card=document.createElement("div");card.className="item";
+const title=document.createElement("strong");title.textContent="Round "+round.round+" · "+round.news_date;
+const scores=document.createElement("p");scores.textContent=Object.entries(round.scores).map(([name,value])=>name.replaceAll("_"," ")+": "+value+"/8").join(" · ");scores.style.color="#a9b7cc";
+const mean=document.createElement("small");mean.textContent="Mean solved: "+Number(round.mean_solved||0).toFixed(1)+"/8 · Strategy revision: "+(round.strategy_after?.revision??"—");
+card.append(title,scores,mean);root.appendChild(card);});
+report.final_puzzles.forEach(p=>{const card=document.createElement("div");card.className="item";
+const title=document.createElement("strong");title.textContent="Final · "+p.news_date;
+const scores=document.createElement("p");scores.textContent=Object.entries(p.scores).map(([name,value])=>name.replaceAll("_"," ")+": "+value+"/8").join(" · ");scores.style.color="#a9b7cc";card.append(title,scores);root.appendChild(card);});
+}catch(e){summary.textContent="Learning analytics are not available yet.";}}
+
 </script>
 </main></body></html>
 """
@@ -185,6 +205,30 @@ def api_check_answer():
         return {"correct": correct, "message": "Correct! Nice work." if correct else "Not quite. Try again."}
     except (OSError, ValueError, KeyError, TypeError):
         return {"correct": False, "message": "Puzzle file is invalid."}, 422
+
+
+@app.get("/api/report")
+def api_report():
+    training_path = LOG_DIR / "improvement_log.json"
+    training_rounds = []
+    if training_path.is_file():
+        try:
+            training_rounds = json.loads(training_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            training_rounds = []
+    final_puzzles = []
+    for path in sorted(PUZZLE_DIR.glob("final-*.json")):
+        try:
+            puzzle = json.loads(path.read_text(encoding="utf-8"))
+            final_puzzles.append({
+                "id": path.stem,
+                "news_date": puzzle.get("news_date", "Date unavailable"),
+                "scores": {play.get("persona", "unknown"): int(play.get("words_solved", 0))
+                           for play in puzzle.get("plays", [])}
+            })
+        except (OSError, ValueError, TypeError):
+            continue
+    return {"training_rounds": training_rounds, "final_puzzles": final_puzzles}
 
 @app.get("/healthz")
 def health():
