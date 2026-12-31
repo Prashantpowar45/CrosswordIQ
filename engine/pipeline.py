@@ -1,6 +1,7 @@
 from __future__ import annotations
 from pathlib import Path
 from datetime import date
+from concurrent.futures import ThreadPoolExecutor
 import json
 from engine.news import load_articles, fetch_newsapi, save_articles
 from agents.creator_agent import CreatorAgent
@@ -21,6 +22,7 @@ def _validate_before_save(puzzle: dict, label: str):
         more = f" (and {len(errors) - 8} more)" if len(errors) > 8 else ""
         raise ValueError(f"{label} failed puzzle validation: {details}{more}")
 
+
 def _write_json(path, data):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     Path(path).write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -28,8 +30,6 @@ def _write_json(path, data):
 
 def _player_view(puzzle: dict) -> dict:
     """Create a player-facing puzzle with no filled letters or answer strings."""
-    # Keep the block layout but mask every letter. Passing the solved grid would
-    # reveal the complete answer key through its cells.
     blank_grid = ["".join("#" if cell == "#" else "." for cell in row)
                   for row in puzzle["grid"]]
     visible_words = []
@@ -39,6 +39,7 @@ def _player_view(puzzle: dict) -> dict:
         visible_words.append(visible)
     return {"grid": blank_grid, "words": visible_words,
             "_player_context": puzzle.get("_player_context", {})}
+
 
 def load_day(day: str, input_dir: str, api_key: str = ""):
     path = Path(input_dir) / f"{day}.json"
@@ -50,6 +51,16 @@ def load_day(day: str, input_dir: str, api_key: str = ""):
         return articles
     raise FileNotFoundError(f"No {path}. Add a dated article JSON file or configure NEWSAPI_KEY.")
 
+
+def _load_days(days, input_dir, api_key):
+    """Load the selected dates concurrently; preserve the user's date order."""
+    if len(days) == 1:
+        return {days[0]: load_day(days[0], input_dir, api_key)}
+    with ThreadPoolExecutor(max_workers=min(5, len(days))) as pool:
+        futures = {day: pool.submit(load_day, day, input_dir, api_key) for day in days}
+        return {day: futures[day].result() for day in days}
+
+
 def run_training(days: list[str], input_dir="data/news", output_dir="data", api_key="", progress_callback=None):
     if len(days) != 5 or len(set(days)) != 5:
         raise ValueError("Training requires exactly five distinct news dates")
@@ -57,11 +68,15 @@ def run_training(days: list[str], input_dir="data/news", output_dir="data", api_
         parsed = date.fromisoformat(day)
         if parsed > date.today():
             raise ValueError(f"Training date cannot be in the future: {day}")
+
+    # Fetch/cache all five dates together rather than waiting for five
+    # sequential NewsAPI requests before the first progress update.
+    articles_by_day = _load_days(days, input_dir, api_key)
     strategy = Strategy()
     player = PlayerAgent()
     log = []
     for index, day in enumerate(days, 1):
-        articles = load_day(day, input_dir, api_key)
+        articles = articles_by_day[day]
         creator = CreatorAgent(strategy)
         puzzle = creator.create(articles, f"training-{index}", day)
         answer_key = {w["id"]: w["answer"] for w in puzzle["words"]}
@@ -85,6 +100,7 @@ def run_training(days: list[str], input_dir="data/news", output_dir="data", api_
     _write_json(Path(output_dir) / "logs" / "final_strategy.json", strategy_dict(strategy))
     return strategy, log
 
+
 def run_final(days: list[str], strategy: Strategy, input_dir="data/news", output_dir="data", api_key="", progress_callback=None):
     if len(days) != 3 or len(set(days)) != 3:
         raise ValueError("Final evaluation requires exactly three distinct unseen news dates")
@@ -98,10 +114,12 @@ def run_final(days: list[str], strategy: Strategy, input_dir="data/news", output
         parsed = date.fromisoformat(day)
         if parsed > date.today():
             raise ValueError(f"Final evaluation date cannot be in the future: {day}")
+
+    articles_by_day = _load_days(days, input_dir, api_key)
     player = PlayerAgent()
     outputs = []
     for index, day in enumerate(days, 1):
-        articles = load_day(day, input_dir, api_key)
+        articles = articles_by_day[day]
         puzzle = CreatorAgent(strategy).create(articles, f"final-{index}", day)
         answer_key = {w["id"]: w["answer"] for w in puzzle["words"]}
         judge = lambda word_id, guess: guess.upper() == answer_key[word_id]
