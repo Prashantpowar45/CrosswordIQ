@@ -48,9 +48,9 @@ class CreatorAgent:
         attempts = 0
 
         # Search for a compatible set of eight answers.
-        for sports in groups["sports"][:10]:
-            for entertainment in groups["entertainment"][:10]:
-                for affairs in groups["current_affairs"][:10]:
+        for sports in groups["sports"][:6]:
+            for entertainment in groups["entertainment"][:6]:
+                for affairs in groups["current_affairs"][:6]:
 
                     base = [sports, entertainment, affairs]
                     base_answers = {
@@ -73,10 +73,10 @@ class CreatorAgent:
                         )
                     )
 
-                    for extra in combinations(remaining[:10], 5):
+                    for extra in combinations(remaining[:7], 5):
                         attempts += 1
 
-                        if attempts > 300:
+                        if attempts >= 24:
                             break
 
                         combo = base + list(extra)
@@ -96,7 +96,7 @@ class CreatorAgent:
                         except GridError:
                             continue
 
-                    if selected is not None or attempts > 300:
+                    if selected is not None or attempts >= 24:
                         break
 
                 if selected is not None or attempts > 300:
@@ -109,7 +109,7 @@ class CreatorAgent:
         if selected is None or grid is None:
             raise GridError(
                 f"No compatible word combination found "
-                f"after {attempts} attempts."
+                f"after {attempts} bounded attempts.\nTry another date with more varied news articles."
             )
 
         by_answer = {
