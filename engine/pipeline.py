@@ -50,7 +50,7 @@ def load_day(day: str, input_dir: str, api_key: str = ""):
         return articles
     raise FileNotFoundError(f"No {path}. Add a dated article JSON file or configure NEWSAPI_KEY.")
 
-def run_training(days: list[str], input_dir="data/news", output_dir="data", api_key=""):
+def run_training(days: list[str], input_dir="data/news", output_dir="data", api_key="", progress_callback=None):
     if len(days) != 5 or len(set(days)) != 5:
         raise ValueError("Training requires exactly five distinct news dates")
     for day in days:
@@ -79,11 +79,13 @@ def run_training(days: list[str], input_dir="data/news", output_dir="data", api_
                  "strategy_after": strategy_dict(strategy), "changes": changes}
         log.append(entry)
         _write_json(Path(output_dir) / "puzzles" / f"training-{index}.json", puzzle)
+        if progress_callback:
+            progress_callback("training", index, 5, day, feedback["scores"])
     _write_json(Path(output_dir) / "logs" / "improvement_log.json", log)
     _write_json(Path(output_dir) / "logs" / "final_strategy.json", strategy_dict(strategy))
     return strategy, log
 
-def run_final(days: list[str], strategy: Strategy, input_dir="data/news", output_dir="data", api_key=""):
+def run_final(days: list[str], strategy: Strategy, input_dir="data/news", output_dir="data", api_key="", progress_callback=None):
     if len(days) != 3 or len(set(days)) != 3:
         raise ValueError("Final evaluation requires exactly three distinct unseen news dates")
     training_log_path = Path(output_dir) / "logs" / "improvement_log.json"
@@ -111,4 +113,7 @@ def run_final(days: list[str], strategy: Strategy, input_dir="data/news", output
         path = Path(output_dir) / "puzzles" / f"final-{index}.json"
         _write_json(path, puzzle)
         outputs.append(path)
+        if progress_callback:
+            scores = {play["persona"]: play["words_solved"] for play in puzzle["plays"]}
+            progress_callback("final", index, 3, day, scores)
     return outputs
