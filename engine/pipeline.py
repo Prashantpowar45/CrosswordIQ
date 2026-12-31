@@ -93,7 +93,9 @@ def run_final(days: list[str], strategy: Strategy, input_dir="data/news", output
         if overlap:
             raise ValueError(f"Final dates must be unseen during training; overlapping dates: {sorted(overlap)}")
     for day in days:
-        date.fromisoformat(day)
+        parsed = date.fromisoformat(day)
+        if parsed > date.today():
+            raise ValueError(f"Final evaluation date cannot be in the future: {day}")
     player = PlayerAgent()
     outputs = []
     for index, day in enumerate(days, 1):
