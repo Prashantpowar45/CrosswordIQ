@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from datetime import date
 from pathlib import Path
 
@@ -21,6 +22,9 @@ app.secret_key = os.getenv("FLASK_SECRET_KEY", "crosswordiq-change-this-in-produ
 DATA_DIR = Path(os.getenv("CROSSWORDIQ_DATA_DIR", "data"))
 PUZZLE_DIR = DATA_DIR / "puzzles"
 LOG_DIR = DATA_DIR / "logs"
+
+JOB_LOCK = threading.Lock()
+JOB = {"running": False, "kind": "", "message": "Ready", "error": False}
 
 PAGE = r"""
 <!doctype html>
@@ -52,9 +56,23 @@ footer{margin-top:38px;color:#718099;font-size:12px;text-align:center}
 <section class="card"><h2>02 / Final evaluation</h2><p class="desc">Evaluate the trained strategy on three unseen news dates. Training must be completed first.</p>
 <form method="post" action="{{url_for('final_eval')}}"><div class="fields">{% for i in range(1,4) %}<div class="field"><label>Evaluation date {{i}}</label><input type="date" name="day{{i}}" required></div>{% endfor %}</div><button class="wide" type="submit">Generate final puzzles ↗</button></form></section>
 </div>
+<section class="section"><div id="job-status" class="notice">Ready to generate puzzles.</div></section>
 <section class="section"><div class="section-head"><h2>Recent puzzle files</h2><span class="muted">Stored in data/puzzles</span></div>
 {% if puzzles %}<div class="items">{% for p in puzzles %}<div class="item"><strong>{{p.name}}</strong><small>{{p.date}} · {{p.size}}</small></div>{% endfor %}</div>{% else %}<div class="empty">No puzzle files yet. Start with a training run above.</div>{% endif %}</section>
 <footer>CrosswordIQ · Adaptive News-Based Crossword Generation · Built with Python</footer>
+<script>
+async function refreshJob(){
+  try{
+    const response=await fetch("/status",{cache:"no-store"});
+    const job=await response.json();
+    const box=document.getElementById("job-status");
+    box.textContent=job.message;
+    box.className="notice"+(job.error?" error":"");
+    document.querySelectorAll('form button').forEach(button=>{button.disabled=job.running;button.style.opacity=job.running?".55":"1";});
+  }catch(e){}
+}
+refreshJob(); setInterval(refreshJob,3000);
+</script>
 </main></body></html>
 """
 
@@ -79,40 +97,72 @@ def index():
 def health():
     return {"status": "ok", "service": "CrosswordIQ"}, 200
 
+def _run_job(kind, days):
+    try:
+        with JOB_LOCK:
+            JOB.update(running=True, kind=kind, message=f"{kind.title()} started. Processing news and building puzzles…", error=False)
+        if kind == "training":
+            run_training(days, input_dir=str(DATA_DIR / "news"), output_dir=str(DATA_DIR),
+                         api_key=os.getenv("NEWSAPI_KEY", ""))
+            message = "Training completed successfully. Five training puzzles and the learned strategy were saved."
+        else:
+            strategy_path = LOG_DIR / "final_strategy.json"
+            if not strategy_path.exists():
+                raise ValueError("Run training first; no trained strategy was found.")
+            strategy = strategy_from_dict(json.loads(strategy_path.read_text(encoding="utf-8")))
+            run_final(days, strategy, input_dir=str(DATA_DIR / "news"), output_dir=str(DATA_DIR),
+                      api_key=os.getenv("NEWSAPI_KEY", ""))
+            message = "Final evaluation completed successfully. Three final puzzles were saved."
+        with JOB_LOCK:
+            JOB.update(running=False, message=message, error=False)
+    except Exception as exc:
+        with JOB_LOCK:
+            JOB.update(running=False, message=f"{kind.title()} failed: {type(exc).__name__}: {exc}", error=True)
+
+def _start_job(kind, days, expected_count):
+    if not os.getenv("NEWSAPI_KEY"):
+        raise ValueError("NEWSAPI_KEY is missing. Add it in Render → Environment.")
+    if len(set(days)) != expected_count:
+        raise ValueError(f"Please select {expected_count} different dates.")
+    today = date.today()
+    for day in days:
+        parsed = date.fromisoformat(day)
+        if parsed > today:
+            raise ValueError(f"{day} is in the future. Choose dates up to today.")
+    with JOB_LOCK:
+        if JOB["running"]:
+            raise ValueError("A job is already running. Please wait until it finishes.")
+        JOB.update(running=True, kind=kind, message=f"{kind.title()} queued…", error=False)
+    thread = threading.Thread(target=_run_job, args=(kind, days), daemon=True)
+    thread.start()
+
+@app.get("/status")
+def status():
+    with JOB_LOCK:
+        return dict(JOB), 200
+
 @app.post("/train")
 def train():
     days = [request.form.get(f"day{i}", "").strip() for i in range(1, 6)]
     try:
-        for d in days:
-            date.fromisoformat(d)
-        if len(set(days)) != 5:
-            raise ValueError("Please select five different dates.")
-        if not os.getenv("NEWSAPI_KEY"):
-            raise ValueError("NEWSAPI_KEY is not configured on the hosting service.")
-        run_training(days, input_dir=str(DATA_DIR / "news"), output_dir=str(DATA_DIR),
-                     api_key=os.getenv("NEWSAPI_KEY", ""))
-        flash("Training completed. The adaptive strategy and five training puzzles were saved.")
+        if any(not d for d in days):
+            raise ValueError("Please select all five training dates.")
+        _start_job("training", days, 5)
+        flash("Training started in the background. Progress will appear below the forms.")
     except Exception as exc:
-        flash(f"Training could not complete: {exc}", "error")
+        flash(f"Training could not start: {exc}", "error")
     return redirect(url_for("index"))
 
 @app.post("/final")
 def final_eval():
     days = [request.form.get(f"day{i}", "").strip() for i in range(1, 4)]
     try:
-        for d in days:
-            date.fromisoformat(d)
-        if len(set(days)) != 3:
-            raise ValueError("Please select three different dates.")
-        strategy_path = LOG_DIR / "final_strategy.json"
-        if not strategy_path.exists():
-            raise ValueError("Run training first; no trained strategy was found.")
-        strategy = strategy_from_dict(json.loads(strategy_path.read_text(encoding="utf-8")))
-        run_final(days, strategy, input_dir=str(DATA_DIR / "news"), output_dir=str(DATA_DIR),
-                  api_key=os.getenv("NEWSAPI_KEY", ""))
-        flash("Final evaluation completed. Three final puzzles were saved.")
+        if any(not d for d in days):
+            raise ValueError("Please select all three evaluation dates.")
+        _start_job("final evaluation", days, 3)
+        flash("Final evaluation started in the background. Progress will appear below the forms.")
     except Exception as exc:
-        flash(f"Final evaluation could not complete: {exc}", "error")
+        flash(f"Final evaluation could not start: {exc}", "error")
     return redirect(url_for("index"))
 
 if __name__ == "__main__":
