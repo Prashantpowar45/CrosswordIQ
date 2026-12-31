@@ -8,8 +8,18 @@ from agents.player_agent import PlayerAgent, LIMITS
 from evaluation.persona_evaluator import attach_plays
 from learning.feedback_analyzer import summarize_feedback
 from learning.adaptive_optimizer import Strategy, update_strategy, strategy_dict, strategy_from_dict
+from check_puzzle import check as validate_puzzle
 
 PERSONAS = tuple(LIMITS)
+
+
+def _validate_before_save(puzzle: dict, label: str):
+    """Reject generated puzzles that do not satisfy the assignment validator."""
+    errors = validate_puzzle(puzzle)
+    if errors:
+        details = "; ".join(errors[:8])
+        more = f" (and {len(errors) - 8} more)" if len(errors) > 8 else ""
+        raise ValueError(f"{label} failed puzzle validation: {details}{more}")
 
 def _write_json(path, data):
     Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -43,6 +53,10 @@ def load_day(day: str, input_dir: str, api_key: str = ""):
 def run_training(days: list[str], input_dir="data/news", output_dir="data", api_key=""):
     if len(days) != 5 or len(set(days)) != 5:
         raise ValueError("Training requires exactly five distinct news dates")
+    for day in days:
+        parsed = date.fromisoformat(day)
+        if parsed > date.today():
+            raise ValueError(f"Training date cannot be in the future: {day}")
     strategy = Strategy()
     player = PlayerAgent()
     log = []
@@ -56,6 +70,7 @@ def run_training(days: list[str], input_dir="data/news", output_dir="data", api_
         raw_plays = [player.play(player_view, persona, index * 101 + i, judge) for i, persona in enumerate(PERSONAS)]
         attach_plays(puzzle, raw_plays)
         puzzle.pop("_player_context", None)
+        _validate_before_save(puzzle, f"Training round {index}")
         feedback = summarize_feedback(puzzle)
         before = strategy_dict(strategy)
         strategy, changes = update_strategy(strategy, feedback["scores"])
@@ -90,6 +105,7 @@ def run_final(days: list[str], strategy: Strategy, input_dir="data/news", output
         raw = [player.play(player_view, persona, 900 + index * 17 + i, judge) for i, persona in enumerate(PERSONAS)]
         attach_plays(puzzle, raw)
         puzzle.pop("_player_context", None)
+        _validate_before_save(puzzle, f"Final puzzle {index}")
         path = Path(output_dir) / "puzzles" / f"final-{index}.json"
         _write_json(path, puzzle)
         outputs.append(path)
