@@ -80,9 +80,12 @@ async function refreshJob(){
     box.textContent=job.message;
     box.className="notice"+(job.error?" error":"");
     if(job.total>0){const pct=Math.min(100,Math.round((job.current/job.total)*100));box.textContent+=" · "+pct+"%";}
+    if(previousJobRunning&&!job.running)loadReport();
+    previousJobRunning=job.running;
     document.querySelectorAll('form button').forEach(button=>{button.disabled=job.running;button.style.opacity=job.running?".55":"1";});
   }catch(e){}
 }
+let previousJobRunning=false;
 refreshJob(); setInterval(refreshJob,3000);
 const puzzleSelect=document.getElementById("puzzle-select"), playGrid=document.getElementById("play-grid"), playFeedback=document.getElementById("play-feedback");
 let currentPuzzle=null, cellInputs={}, activeWord=null;
