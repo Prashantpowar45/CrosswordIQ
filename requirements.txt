@@ -1,4 +1,7 @@
 # Core project uses only the Python standard library.
+# Web interface and production server:
+Flask>=3.0.3
+gunicorn>=22.0.0
 # Optional integrations:
 openai>=1.30.0
 python-dotenv>=1.0.1
