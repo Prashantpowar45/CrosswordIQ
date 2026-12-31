@@ -75,7 +75,7 @@ def run_training(days: list[str], input_dir="data/news", output_dir="data", api_
         before = strategy_dict(strategy)
         strategy, changes = update_strategy(strategy, feedback["scores"])
         entry = {"round": index, "news_date": day, "scores": feedback["scores"],
-                 "topic_metrics": feedback["topic_metrics"], "strategy_before": before,
+                 "topic_metrics": feedback["topic_metrics"], "mean_solved": feedback["mean_solved"], "strategy_before": before,
                  "strategy_after": strategy_dict(strategy), "changes": changes}
         log.append(entry)
         _write_json(Path(output_dir) / "puzzles" / f"training-{index}.json", puzzle)
