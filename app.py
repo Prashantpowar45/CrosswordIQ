@@ -59,6 +59,12 @@ footer{margin-top:38px;color:#718099;font-size:12px;text-align:center}
 <section class="section"><div id="job-status" class="notice">Ready to generate puzzles.</div></section>
 <section class="section"><div class="section-head"><h2>Recent puzzle files</h2><span class="muted">Stored in data/puzzles</span></div>
 {% if puzzles %}<div class="items">{% for p in puzzles %}<div class="item"><strong>{{p.name}}</strong><small>{{p.date}} · {{p.size}}</small></div>{% endfor %}</div>{% else %}<div class="empty">No puzzle files yet. Start with a training run above.</div>{% endif %}</section>
+<section class="section card" id="play-area">
+<div class="section-head"><h2>03 / Play a crossword</h2><span class="muted">Interactive practice</span></div>
+<p class="desc">Select a generated puzzle and solve each clue. Answers are checked privately by the server.</p>
+<div class="field"><label for="puzzle-select">Choose puzzle</label><select id="puzzle-select" style="width:100%;background:#080f1d;border:1px solid #2a3a53;color:var(--text);border-radius:10px;padding:11px"></select></div>
+<div id="play-grid" class="items"></div><div id="play-feedback" class="muted" style="margin-top:12px">Select a puzzle to begin.</div>
+</section>
 <footer>CrosswordIQ · Adaptive News-Based Crossword Generation · Built with Python</footer>
 <script>
 async function refreshJob(){
@@ -72,6 +78,26 @@ async function refreshJob(){
   }catch(e){}
 }
 refreshJob(); setInterval(refreshJob,3000);
+const puzzleSelect=document.getElementById("puzzle-select"), playGrid=document.getElementById("play-grid"), playFeedback=document.getElementById("play-feedback");
+async function loadPuzzleList(){try{const r=await fetch("/api/puzzles");const d=await r.json();puzzleSelect.innerHTML="";
+d.puzzles.forEach(p=>{const o=document.createElement("option");o.value=p.id;o.textContent=p.id;puzzleSelect.appendChild(o);});
+if(d.puzzles.length)loadPlayablePuzzle();else playFeedback.textContent="No generated puzzles yet.";
+}catch(e){playFeedback.textContent="Could not load puzzles.";}}
+async function loadPlayablePuzzle(){if(!puzzleSelect.value)return;try{
+const r=await fetch("/api/puzzles/"+encodeURIComponent(puzzleSelect.value));if(!r.ok)throw Error();const p=await r.json();playGrid.innerHTML="";
+p.words.forEach(w=>{const card=document.createElement("div");card.className="item";const title=document.createElement("strong");title.textContent=w.id+" · "+w.direction+" · "+w.length+" letters";
+const clue=document.createElement("p");clue.textContent=w.clue;clue.style.color="#a9b7cc";
+const row=document.createElement("div");row.style.display="flex";row.style.gap="8px";
+const input=document.createElement("input");input.maxLength=w.length;input.placeholder="Your answer";input.autocomplete="off";
+input.style.cssText="min-width:0;width:100%;background:#080f1d;border:1px solid #2a3a53;color:var(--text);border-radius:8px;padding:9px;text-transform:uppercase";
+const button=document.createElement("button");button.textContent="Check";button.style.marginTop="0";const result=document.createElement("small");result.style.display="block";result.style.marginTop="7px";
+button.onclick=async()=>{const guess=input.value.trim().toUpperCase();if(!guess){result.textContent="Enter an answer first.";return;}
+const response=await fetch("/api/check-answer",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({puzzle_id:p.puzzle_id,word_id:w.id,guess})});
+const answer=await response.json();result.textContent=answer.message;result.style.color=answer.correct?"#5eead4":"#fb7185";};
+row.append(input,button);card.append(title,clue,row,result);playGrid.appendChild(card);});
+playFeedback.textContent=p.words.length+" clues · Solve each one and check your answer.";
+}catch(e){playFeedback.textContent="Unable to open this puzzle.";}}
+puzzleSelect.addEventListener("change",loadPlayablePuzzle);loadPuzzleList();
 </script>
 </main></body></html>
 """
@@ -92,6 +118,51 @@ def _puzzles():
 def index():
     puzzles = _puzzles()
     return render_template_string(PAGE, puzzles=puzzles, puzzle_count=len(list(PUZZLE_DIR.glob("*.json"))))
+
+
+@app.get("/api/puzzles")
+def api_puzzles():
+    items = []
+    for path in sorted(PUZZLE_DIR.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
+        items.append({"id": path.stem})
+    return {"puzzles": items}
+
+@app.get("/api/puzzles/<puzzle_id>")
+def api_puzzle_detail(puzzle_id):
+    if not puzzle_id.replace("-", "").replace("_", "").isalnum():
+        return {"error": "Invalid puzzle id"}, 400
+    path = (PUZZLE_DIR / f"{puzzle_id}.json").resolve()
+    if path.parent != PUZZLE_DIR.resolve() or not path.is_file():
+        return {"error": "Puzzle not found"}, 404
+    try:
+        puzzle = json.loads(path.read_text(encoding="utf-8"))
+        words = [{"id": w["id"], "direction": w["direction"], "length": len(w["answer"]), "clue": w["clue"]}
+                 for w in puzzle["words"]]
+        return {"puzzle_id": path.stem, "words": words}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"error": "Puzzle file is invalid"}, 422
+
+@app.post("/api/check-answer")
+def api_check_answer():
+    payload = request.get_json(silent=True) or {}
+    puzzle_id, word_id = str(payload.get("puzzle_id", "")), str(payload.get("word_id", ""))
+    guess = str(payload.get("guess", "")).strip().upper()
+    if not puzzle_id.replace("-", "").replace("_", "").isalnum() or not word_id:
+        return {"correct": False, "message": "Invalid request."}, 400
+    path = (PUZZLE_DIR / f"{puzzle_id}.json").resolve()
+    if path.parent != PUZZLE_DIR.resolve() or not path.is_file():
+        return {"correct": False, "message": "Puzzle not found."}, 404
+    try:
+        puzzle = json.loads(path.read_text(encoding="utf-8"))
+        word = next((w for w in puzzle["words"] if w["id"] == word_id), None)
+        if word is None:
+            return {"correct": False, "message": "Clue not found."}, 404
+        if not guess.isalpha() or len(guess) != len(word["answer"]):
+            return {"correct": False, "message": f"Answer must be {len(word['answer'])} letters."}
+        correct = guess == word["answer"].upper()
+        return {"correct": correct, "message": "Correct! Nice work." if correct else "Not quite. Try again."}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"correct": False, "message": "Puzzle file is invalid."}, 422
 
 @app.get("/healthz")
 def health():
