@@ -24,7 +24,7 @@ PUZZLE_DIR = DATA_DIR / "puzzles"
 LOG_DIR = DATA_DIR / "logs"
 
 JOB_LOCK = threading.Lock()
-JOB = {"running": False, "kind": "", "message": "Ready", "error": False}
+JOB = {"running": False, "kind": "", "message": "Ready", "error": False, "current": 0, "total": 0, "date": "", "scores": {}}
 
 PAGE = r"""
 <!doctype html>
@@ -190,13 +190,28 @@ def api_check_answer():
 def health():
     return {"status": "ok", "service": "CrosswordIQ"}, 200
 
+def _record_progress(kind, current, total, day, scores):
+    score_text = " · ".join(f"{persona}: {score}/8" for persona, score in scores.items())
+    with JOB_LOCK:
+        JOB.update(
+            running=True,
+            kind=kind,
+            current=current,
+            total=total,
+            date=day,
+            scores=scores,
+            message=f"{kind.title()} round {current}/{total} · {day}" + (f" · {score_text}" if score_text else ""),
+            error=False
+        )
+
+
 def _run_job(kind, days):
     try:
         with JOB_LOCK:
-            JOB.update(running=True, kind=kind, message=f"{kind.title()} started. Processing news and building puzzles…", error=False)
+            JOB.update(running=True, kind=kind, message=f"{kind.title()} started. Processing news and building puzzles…", error=False, current=0, total=(5 if kind == "training" else 3), date="", scores={})
         if kind == "training":
             run_training(days, input_dir=str(DATA_DIR / "news"), output_dir=str(DATA_DIR),
-                         api_key=os.getenv("NEWSAPI_KEY", ""))
+                         api_key=os.getenv("NEWSAPI_KEY", ""), progress_callback=_record_progress)
             message = "Training completed successfully. Five training puzzles and the learned strategy were saved."
         else:
             strategy_path = LOG_DIR / "final_strategy.json"
@@ -204,10 +219,10 @@ def _run_job(kind, days):
                 raise ValueError("Run training first; no trained strategy was found.")
             strategy = strategy_from_dict(json.loads(strategy_path.read_text(encoding="utf-8")))
             run_final(days, strategy, input_dir=str(DATA_DIR / "news"), output_dir=str(DATA_DIR),
-                      api_key=os.getenv("NEWSAPI_KEY", ""))
+                      api_key=os.getenv("NEWSAPI_KEY", ""), progress_callback=_record_progress)
             message = "Final evaluation completed successfully. Three final puzzles were saved."
         with JOB_LOCK:
-            JOB.update(running=False, message=message, error=False)
+            JOB.update(running=False, current=JOB.get("total", 0), message=message, error=False)
     except Exception as exc:
         with JOB_LOCK:
             JOB.update(running=False, message=f"{kind.title()} failed: {type(exc).__name__}: {exc}", error=True)
