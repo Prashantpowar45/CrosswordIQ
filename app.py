@@ -40,7 +40,7 @@ h1{font-size:clamp(30px,5vw,48px);letter-spacing:-1.8px;line-height:1.1;margin:0
 .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin:25px 0}.stat,.card{background:linear-gradient(145deg,#141e30,#0f1726);border:1px solid var(--line);border-radius:18px}.stat{padding:18px}.stat b{font-size:25px;display:block}.stat span{color:var(--muted);font-size:12px}
 .grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}.card{padding:22px}.card h2{font-size:18px;margin:0 0 5px}.desc{color:var(--muted);font-size:13px;margin:0 0 18px}.fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}.field label{display:block;color:#a9b7cc;font-size:12px;margin:0 0 5px}.field input{width:100%;background:#080f1d;border:1px solid #2a3a53;color:var(--text);border-radius:10px;padding:11px;font:inherit}.field input:focus{outline:2px solid #3b8e91;border-color:transparent}
 button{border:0;border-radius:11px;background:linear-gradient(100deg,#5eead4,#8ba5ff);color:#07121c;font-weight:800;padding:12px 17px;font:inherit;cursor:pointer;margin-top:16px}button:hover{filter:brightness(1.08)}.wide{width:100%}
-.notice{padding:12px 15px;border-radius:12px;background:#172b32;border:1px solid #28565b;margin:12px 0 20px}.notice.error{background:#321a27;border-color:#713046}.section{margin-top:25px}.section-head{display:flex;align-items:center;justify-content:space-between}.muted{color:var(--muted);font-size:13px}.items{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:12px}.item{padding:14px 16px;background:#101827;border:1px solid var(--line);border-radius:12px}.item strong{display:block}.item small{color:var(--muted)}.empty{padding:22px;border:1px dashed #34445d;border-radius:12px;color:var(--muted);margin-top:12px}
+.notice{padding:12px 15px;border-radius:12px;background:#172b32;border:1px solid #28565b;margin:12px 0 20px}.notice.error{background:#321a27;border-color:#713046}.section{margin-top:25px}.section-head{display:flex;align-items:center;justify-content:space-between}.muted{color:var(--muted);font-size:13px}.items{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-top:12px}#play-grid{display:block}.item{padding:14px 16px;background:#101827;border:1px solid var(--line);border-radius:12px}.item strong{display:block}.item small{color:var(--muted)}.empty{padding:22px;border:1px dashed #34445d;border-radius:12px;color:var(--muted);margin-top:12px}
 footer{margin-top:38px;color:#718099;font-size:12px;text-align:center}
 @media(max-width:760px){.grid{grid-template-columns:1fr}.stats{grid-template-columns:1fr 1fr}.top{align-items:flex-start}.fields{grid-template-columns:1fr 1fr}}@media(max-width:420px){.stats{grid-template-columns:1fr}.wrap{padding:24px 15px}}
 </style></head>
@@ -109,7 +109,7 @@ function paintGrid(){
  playGrid.appendChild(clues);playFeedback.textContent="Select a clue, type one letter per cell, then press Check.";
 }
 async function loadPuzzleList(){try{const r=await fetch("/api/puzzles");const d=await r.json();puzzleSelect.innerHTML="";
- d.puzzles.forEach(p=>{const o=document.createElement("option");o.value=p.id;o.textContent=p.id;puzzleSelect.appendChild(o);});
+ d.puzzles.forEach(p=>{const o=document.createElement("option");o.value=p.id;o.textContent=p.id+" · "+p.date;puzzleSelect.appendChild(o);});
  if(d.puzzles.length)loadPlayablePuzzle();else playFeedback.textContent="No generated puzzles yet.";
  }catch(e){playFeedback.textContent="Could not load puzzles.";}}
 async function loadPlayablePuzzle(){if(!puzzleSelect.value)return;try{
@@ -142,7 +142,11 @@ def index():
 def api_puzzles():
     items = []
     for path in sorted(PUZZLE_DIR.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True):
-        items.append({"id": path.stem})
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            items.append({"id": path.stem, "date": data.get("news_date", "Date unavailable")})
+        except (OSError, ValueError, TypeError):
+            items.append({"id": path.stem, "date": "Metadata unavailable"})
     return {"puzzles": items}
 
 @app.get("/api/puzzles/<puzzle_id>")
